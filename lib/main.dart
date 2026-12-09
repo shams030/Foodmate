@@ -1,8 +1,11 @@
 
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import 'firebase_options.dart';
+import 'models/cart_item.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +36,7 @@ class FoodmateApp extends StatelessWidget {
   }
 }
 
-// Check whether the user is already logged in.
+// AUTH GATE
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -329,19 +332,107 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 // FOODMATE HOME SCREEN
-class FoodmateHome extends StatelessWidget {
+class FoodmateHome extends StatefulWidget {
   const FoodmateHome({super.key});
+
+  @override
+  State<FoodmateHome> createState() => _FoodmateHomeState();
+}
+
+class _FoodmateHomeState extends State<FoodmateHome> {
+  final List<CartItem> cartItems = [];
 
   Future<void> logout(BuildContext context) async {
     try {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
+      if (!context.mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Unable to logout. Please try again.'),
         ),
       );
     }
+  }
+
+  // ADD FOOD TO CART
+  void addToCart(String name, double price) {
+    setState(() {
+      final index = cartItems.indexWhere(
+            (item) => item.name == name,
+      );
+
+      if (index != -1) {
+        cartItems[index].quantity++;
+      } else {
+        cartItems.add(
+          CartItem(
+            name: name,
+            price: price,
+          ),
+        );
+      }
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$name added to cart!'),
+        duration: const Duration(seconds: 1),
+        backgroundColor: Colors.deepOrange,
+      ),
+    );
+  }
+
+  // INCREASE QUANTITY
+  void increaseQuantity(CartItem item) {
+    setState(() {
+      item.quantity++;
+    });
+  }
+
+  // DECREASE QUANTITY
+  void decreaseQuantity(CartItem item) {
+    setState(() {
+      if (item.quantity > 1) {
+        item.quantity--;
+      } else {
+        cartItems.remove(item);
+      }
+    });
+  }
+
+  // REMOVE ITEM
+  void removeItem(CartItem item) {
+    setState(() {
+      cartItems.remove(item);
+    });
+  }
+
+  // OPEN CART SCREEN
+  void openCart() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => CartScreen(
+          cartItems: cartItems,
+          onIncrease: increaseQuantity,
+          onDecrease: decreaseQuantity,
+          onRemove: removeItem,
+        ),
+      ),
+    ).then((_) {
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  int get totalCartQuantity {
+    return cartItems.fold(
+      0,
+          (sum, item) => sum + item.quantity,
+    );
   }
 
   @override
@@ -356,8 +447,36 @@ class FoodmateHome extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
-          const Icon(Icons.shopping_cart_outlined),
-          const SizedBox(width: 18),
+          Stack(
+            children: [
+              IconButton(
+                tooltip: 'Shopping Cart',
+                icon: const Icon(Icons.shopping_cart_outlined),
+                onPressed: openCart,
+              ),
+              if (totalCartQuantity > 0)
+                Positioned(
+                  right: 5,
+                  top: 5,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '$totalCartQuantity',
+                      style: const TextStyle(
+                        color: Colors.deepOrange,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 5),
           IconButton(
             tooltip: 'Logout',
             icon: const Icon(Icons.logout),
@@ -365,6 +484,7 @@ class FoodmateHome extends StatelessWidget {
           ),
         ],
       ),
+
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -445,17 +565,19 @@ class FoodmateHome extends StatelessWidget {
 
             foodCard(
               'Chicken Burger',
-              'LKR 850',
+              850,
               Icons.lunch_dining,
             ),
+
             foodCard(
               'Cheese Pizza',
-              'LKR 1,500',
+              1500,
               Icons.local_pizza,
             ),
+
             foodCard(
               'Fresh Juice',
-              'LKR 450',
+              450,
               Icons.local_drink,
             ),
           ],
@@ -464,27 +586,274 @@ class FoodmateHome extends StatelessWidget {
     );
   }
 
-  Widget foodCard(String name, String price, IconData icon) {
+  // FOOD CARD
+  Widget foodCard(String name, double price, IconData icon) {
     return Card(
       color: Colors.white,
       margin: const EdgeInsets.only(bottom: 12),
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: Colors.orange.shade100,
-          child: Icon(icon, color: Colors.deepOrange),
+          child: Icon(
+            icon,
+            color: Colors.deepOrange,
+          ),
         ),
         title: Text(
           name,
-          style: const TextStyle(fontWeight: FontWeight.bold),
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+          ),
         ),
-        subtitle: Text(price),
+        subtitle: Text(
+          'LKR ${price.toStringAsFixed(0)}',
+        ),
         trailing: IconButton(
           icon: const Icon(
             Icons.add_circle,
             color: Colors.deepOrange,
           ),
-          onPressed: () {},
+          onPressed: () => addToCart(name, price),
         ),
+      ),
+    );
+  }
+}
+
+// SHOPPING CART SCREEN
+class CartScreen extends StatelessWidget {
+  final List<CartItem> cartItems;
+  final Function(CartItem) onIncrease;
+  final Function(CartItem) onDecrease;
+  final Function(CartItem) onRemove;
+
+  const CartScreen({
+    super.key,
+    required this.cartItems,
+    required this.onIncrease,
+    required this.onDecrease,
+    required this.onRemove,
+  });
+
+  double get totalPrice {
+    return cartItems.fold(
+      0.0,
+          (sum, item) => sum + item.totalPrice,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFFFF8F2),
+      appBar: AppBar(
+        title: const Text(
+          'My Shopping Cart',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        backgroundColor: Colors.deepOrange,
+        foregroundColor: Colors.white,
+      ),
+
+      body: cartItems.isEmpty
+          ? const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.shopping_cart_outlined,
+              size: 85,
+              color: Colors.deepOrange,
+            ),
+            SizedBox(height: 15),
+            Text(
+              'Your cart is empty!',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            SizedBox(height: 8),
+            Text('Add your favourite food to get started.'),
+          ],
+        ),
+      )
+          : Column(
+        children: [
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(15),
+              itemCount: cartItems.length,
+              itemBuilder: (context, index) {
+                final item = cartItems[index];
+
+                return Card(
+                  color: Colors.white,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const CircleAvatar(
+                              backgroundColor: Color(0xFFFFE0CC),
+                              child: Icon(
+                                Icons.fastfood,
+                                color: Colors.deepOrange,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    'LKR ${item.price.toStringAsFixed(0)} each',
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    'Subtotal: LKR ${item.totalPrice.toStringAsFixed(0)}',
+                                    style: const TextStyle(
+                                      color: Colors.deepOrange,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            IconButton(
+                              tooltip: 'Remove item',
+                              onPressed: () => onRemove(item),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.red,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const Divider(),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            IconButton(
+                              onPressed: () => onDecrease(item),
+                              icon: const Icon(
+                                Icons.remove_circle_outline,
+                                color: Colors.deepOrange,
+                              ),
+                            ),
+
+                            Text(
+                              '${item.quantity}',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+
+                            IconButton(
+                              onPressed: () => onIncrease(item),
+                              icon: const Icon(
+                                Icons.add_circle_outline,
+                                color: Colors.deepOrange,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(20),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Total Amount',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        'LKR ${totalPrice.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 21,
+                          color: Colors.deepOrange,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 15),
+
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Checkout feature is coming next!',
+                            ),
+                            backgroundColor: Colors.deepOrange,
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.deepOrange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 15,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Proceed to Checkout',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -508,7 +877,10 @@ class FoodCategory extends StatelessWidget {
         CircleAvatar(
           radius: 27,
           backgroundColor: Colors.orange.shade100,
-          child: Icon(icon, color: Colors.deepOrange),
+          child: Icon(
+            icon,
+            color: Colors.deepOrange,
+          ),
         ),
         const SizedBox(height: 7),
         Text(
