@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "501966225796",
+    "project_id": "foodmate-3d1a2",
+    "storage_bucket": "foodmate-3d1a2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:501966225796:android:72ace0205ce7a043d0ddd1",
+        "android_client_info": {
+          "package_name": "com.esoft.foodmate"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAms8wcZ4ydp5H_WQqmKPFYwNAr_gq-Zpc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
