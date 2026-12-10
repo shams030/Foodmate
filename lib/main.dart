@@ -1,11 +1,14 @@
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firebase_options.dart';
 import 'models/cart_item.dart';
 import 'checkout_screen.dart';
 import 'my_orders_screen.dart';
+import 'admin_dashboard_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -56,10 +59,73 @@ class AuthGate extends StatelessWidget {
         }
 
         if (snapshot.hasData) {
-          return const FoodmateHome();
+          return const UserRoleGate();
         }
 
         return const LoginScreen();
+      },
+    );
+  }
+}
+
+// USER ROLE GATE
+class UserRoleGate extends StatelessWidget {
+  const UserRoleGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      return const LoginScreen();
+    }
+
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: FirebaseFirestore.instance
+          .collection('admins')
+          .doc(user.uid)
+          .get(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(
+                color: Colors.deepOrange,
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text(
+                    'Unable to verify account role.',
+                  ),
+                  const SizedBox(height: 15),
+                  ElevatedButton(
+                    onPressed: () {
+                      FirebaseAuth.instance.signOut();
+                    },
+                    child: const Text('Back to Login'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final isAdmin = snapshot.data?.exists == true &&
+            snapshot.data?.data()?['role'] == 'admin';
+
+        if (isAdmin) {
+          return const AdminDashboardScreen();
+        }
+
+        return const FoodmateHome();
       },
     );
   }
@@ -843,9 +909,10 @@ class CartScreen extends StatelessWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => CheckoutScreen(
-                              cartItems: cartItems,
-                            ),
+                            builder: (context) =>
+                                CheckoutScreen(
+                                  cartItems: cartItems,
+                                ),
                           ),
                         );
                       },
