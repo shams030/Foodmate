@@ -1,11 +1,11 @@
-
-
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'firebase_options.dart';
 import 'models/cart_item.dart';
+import 'checkout_screen.dart';
+import 'my_orders_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -447,6 +447,21 @@ class _FoodmateHomeState extends State<FoodmateHome> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          // MY ORDERS BUTTON
+          IconButton(
+            tooltip: 'My Orders',
+            icon: const Icon(Icons.receipt_long),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const MyOrdersScreen(),
+                ),
+              );
+            },
+          ),
+
+          // SHOPPING CART BUTTON
           Stack(
             children: [
               IconButton(
@@ -477,6 +492,8 @@ class _FoodmateHomeState extends State<FoodmateHome> {
             ],
           ),
           const SizedBox(width: 5),
+
+          // LOGOUT BUTTON
           IconButton(
             tooltip: 'Logout',
             icon: const Icon(Icons.logout),
@@ -820,13 +837,15 @@ class CartScreen extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Checkout feature is coming next!',
+                      onPressed: cartItems.isEmpty
+                          ? null
+                          : () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => CheckoutScreen(
+                              cartItems: cartItems,
                             ),
-                            backgroundColor: Colors.deepOrange,
                           ),
                         );
                       },
@@ -891,4 +910,3 @@ class FoodCategory extends StatelessWidget {
     );
   }
 }
-
