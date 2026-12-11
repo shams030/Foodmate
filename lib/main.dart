@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,14 +8,13 @@ import 'models/cart_item.dart';
 import 'checkout_screen.dart';
 import 'my_orders_screen.dart';
 import 'admin_dashboard_screen.dart';
+import 'rider_dashboard_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-
   runApp(const FoodmateApp());
 }
 
@@ -50,11 +48,7 @@ class AuthGate extends StatelessWidget {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(
-                color: Colors.deepOrange,
-              ),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
@@ -68,31 +62,42 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-// USER ROLE GATE
+// VERIFY USER ROLE
 class UserRoleGate extends StatelessWidget {
   const UserRoleGate({super.key});
+
+  Future<String> _getUserRole(String uid) async {
+    final firestore = FirebaseFirestore.instance;
+
+    final adminDoc =
+    await firestore.collection('admins').doc(uid).get();
+
+    if (adminDoc.exists && adminDoc.data()?['role'] == 'admin') {
+      return 'admin';
+    }
+
+    final riderDoc =
+    await firestore.collection('riders').doc(uid).get();
+
+    if (riderDoc.exists && riderDoc.data()?['role'] == 'rider') {
+      return 'rider';
+    }
+
+    return 'customer';
+  }
 
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
 
-    if (user == null) {
-      return const LoginScreen();
-    }
+    if (user == null) return const LoginScreen();
 
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: FirebaseFirestore.instance
-          .collection('admins')
-          .doc(user.uid)
-          .get(),
+    return FutureBuilder<String>(
+      future: _getUserRole(user.uid),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(
-                color: Colors.deepOrange,
-              ),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
@@ -102,14 +107,9 @@ class UserRoleGate extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text(
-                    'Unable to verify account role.',
-                  ),
-                  const SizedBox(height: 15),
+                  const Text('Unable to verify account role.'),
                   ElevatedButton(
-                    onPressed: () {
-                      FirebaseAuth.instance.signOut();
-                    },
+                    onPressed: () => FirebaseAuth.instance.signOut(),
                     child: const Text('Back to Login'),
                   ),
                 ],
@@ -118,20 +118,20 @@ class UserRoleGate extends StatelessWidget {
           );
         }
 
-        final isAdmin = snapshot.data?.exists == true &&
-            snapshot.data?.data()?['role'] == 'admin';
-
-        if (isAdmin) {
-          return const AdminDashboardScreen();
+        switch (snapshot.data) {
+          case 'admin':
+            return const AdminDashboardScreen();
+          case 'rider':
+            return const RiderDashboardScreen();
+          default:
+            return const FoodmateHome();
         }
-
-        return const FoodmateHome();
       },
     );
   }
 }
 
-// LOGIN AND REGISTER SCREEN
+// LOGIN AND REGISTER
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -145,6 +145,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
 
   bool isRegister = false;
+  String selectedRole = 'Customer';
   bool hidePassword = true;
   bool isLoading = false;
 
@@ -155,14 +156,21 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> submitForm() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+  void showMessage(String message) {
+    if (!mounted) return;
 
-    setState(() {
-      isLoading = true;
-    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.deepOrange,
+      ),
+    );
+  }
+
+  Future<void> submitForm() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => isLoading = true);
 
     try {
       final email = _emailController.text.trim();
@@ -174,12 +182,55 @@ class _LoginScreenState extends State<LoginScreen> {
           password: password,
         );
 
-        showMessage('Account created successfully!');
+        showMessage('Customer account created successfully!');
       } else {
         await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: email,
           password: password,
         );
+
+        final user = FirebaseAuth.instance.currentUser;
+
+        if (user == null) {
+          throw FirebaseAuthException(
+            code: 'user-not-found',
+            message: 'Unable to verify account.',
+          );
+        }
+
+        final adminDoc = await FirebaseFirestore.instance
+            .collection('admins')
+            .doc(user.uid)
+            .get();
+
+        final riderDoc = await FirebaseFirestore.instance
+            .collection('riders')
+            .doc(user.uid)
+            .get();
+
+        final isAdmin =
+            adminDoc.exists && adminDoc.data()?['role'] == 'admin';
+
+        final isRider =
+            riderDoc.exists && riderDoc.data()?['role'] == 'rider';
+
+        if (selectedRole == 'Admin' && !isAdmin) {
+          await FirebaseAuth.instance.signOut();
+          showMessage('This account is not registered as an Admin.');
+          return;
+        }
+
+        if (selectedRole == 'Rider' && !isRider) {
+          await FirebaseAuth.instance.signOut();
+          showMessage('This account is not registered as a Rider.');
+          return;
+        }
+
+        if (selectedRole == 'Customer' && (isAdmin || isRider)) {
+          await FirebaseAuth.instance.signOut();
+          showMessage('Please select the correct account type to login.');
+          return;
+        }
 
         showMessage('Login successful!');
       }
@@ -198,13 +249,11 @@ class _LoginScreenState extends State<LoginScreen> {
           break;
         case 'user-not-found':
         case 'invalid-credential':
+        case 'wrong-password':
           message = 'Invalid email or password.';
           break;
-        case 'wrong-password':
-          message = 'Incorrect password.';
-          break;
         case 'too-many-requests':
-          message = 'Too many attempts. Please try again later.';
+          message = 'Too many attempts. Try again later.';
           break;
         case 'network-request-failed':
           message = 'Check your internet connection.';
@@ -217,23 +266,55 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       showMessage('Something went wrong. Please try again.');
     } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
-  void showMessage(String message) {
-    if (!mounted) return;
+  // FORGOT PASSWORD
+  Future<void> resetPassword() async {
+    final email = _emailController.text.trim();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.deepOrange,
-      ),
-    );
+    if (email.isEmpty || !email.contains('@') || !email.contains('.')) {
+      showMessage('Please enter your registered email address first.');
+      return;
+    }
+
+    setState(() => isLoading = true);
+
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+
+      if (!mounted) return;
+
+      showMessage(
+        'Password reset link sent. Please check your Gmail inbox.',
+      );
+    } on FirebaseAuthException catch (e) {
+      String message;
+
+      switch (e.code) {
+        case 'invalid-email':
+          message = 'Please enter a valid email address.';
+          break;
+        case 'user-not-found':
+          message = 'No account found for this email address.';
+          break;
+        case 'too-many-requests':
+          message = 'Too many requests. Try again later.';
+          break;
+        case 'network-request-failed':
+          message = 'Check your internet connection.';
+          break;
+        default:
+          message = e.message ?? 'Unable to send reset email.';
+      }
+
+      showMessage(message);
+    } catch (e) {
+      showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
   }
 
   @override
@@ -266,14 +347,92 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    isRegister
-                        ? 'Create your account'
-                        : 'Welcome back!',
+                    isRegister ? 'Create your account' : 'Welcome back!',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 20),
                   ),
-                  const SizedBox(height: 35),
+                  const SizedBox(height: 25),
 
+                  // CUSTOMER / ADMIN / RIDER SELECTION
+                  if (!isRegister) ...[
+                    const Text(
+                      'Login as',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          avatar: const Icon(Icons.person_outline),
+                          label: const Text('Customer'),
+                          selected: selectedRole == 'Customer',
+                          selectedColor: Colors.deepOrange.shade100,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                () => selectedRole = 'Customer',
+                          ),
+                        ),
+                        ChoiceChip(
+                          avatar: const Icon(
+                            Icons.admin_panel_settings_outlined,
+                          ),
+                          label: const Text('Admin'),
+                          selected: selectedRole == 'Admin',
+                          selectedColor: Colors.deepOrange.shade100,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                () => selectedRole = 'Admin',
+                          ),
+                        ),
+                        ChoiceChip(
+                          avatar: const Icon(Icons.delivery_dining),
+                          label: const Text('Rider'),
+                          selected: selectedRole == 'Rider',
+                          selectedColor: Colors.deepOrange.shade100,
+                          onSelected: isLoading
+                              ? null
+                              : (_) => setState(
+                                () => selectedRole = 'Rider',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ] else ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.person_outline,
+                            color: Colors.deepOrange,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'New accounts are registered as Customers.',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+
+                  // EMAIL
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
@@ -290,18 +449,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       if (value == null || value.trim().isEmpty) {
                         return 'Please enter your email';
                       }
-
-                      if (!value.contains('@') ||
-                          !value.contains('.')) {
+                      if (!value.contains('@') || !value.contains('.')) {
                         return 'Enter a valid email address';
                       }
-
                       return null;
                     },
                   ),
-
                   const SizedBox(height: 18),
 
+                  // PASSWORD
                   TextFormField(
                     controller: _passwordController,
                     obscureText: hidePassword,
@@ -330,13 +486,29 @@ class _LoginScreenState extends State<LoginScreen> {
                       if (value == null || value.length < 6) {
                         return 'Password must contain at least 6 characters';
                       }
-
                       return null;
                     },
                   ),
 
-                  const SizedBox(height: 25),
+                  // FORGOT PASSWORD
+                  if (!isRegister)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: isLoading ? null : resetPassword,
+                        child: const Text(
+                          'Forgot Password?',
+                          style: TextStyle(
+                            color: Colors.deepOrange,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
 
+                  const SizedBox(height: 15),
+
+                  // LOGIN / REGISTER BUTTON
                   ElevatedButton(
                     onPressed: isLoading ? null : submitForm,
                     style: ElevatedButton.styleFrom(
@@ -364,15 +536,16 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 15),
 
+                  // SWITCH LOGIN / REGISTER
                   TextButton(
                     onPressed: isLoading
                         ? null
                         : () {
                       setState(() {
                         isRegister = !isRegister;
+                        selectedRole = 'Customer';
                         _formKey.currentState?.reset();
                         _emailController.clear();
                         _passwordController.clear();
@@ -382,9 +555,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       isRegister
                           ? 'Already have an account? Login'
                           : "Don't have an account? Register",
-                      style: const TextStyle(
-                        color: Colors.deepOrange,
-                      ),
+                      style: const TextStyle(color: Colors.deepOrange),
                     ),
                   ),
                 ],
@@ -397,7 +568,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// FOODMATE HOME SCREEN
+// CUSTOMER HOME SCREEN
 class FoodmateHome extends StatefulWidget {
   const FoodmateHome({super.key});
 
@@ -413,7 +584,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
       if (!context.mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Unable to logout. Please try again.'),
@@ -422,22 +592,14 @@ class _FoodmateHomeState extends State<FoodmateHome> {
     }
   }
 
-  // ADD FOOD TO CART
   void addToCart(String name, double price) {
     setState(() {
-      final index = cartItems.indexWhere(
-            (item) => item.name == name,
-      );
+      final index = cartItems.indexWhere((item) => item.name == name);
 
       if (index != -1) {
         cartItems[index].quantity++;
       } else {
-        cartItems.add(
-          CartItem(
-            name: name,
-            price: price,
-          ),
-        );
+        cartItems.add(CartItem(name: name, price: price));
       }
     });
 
@@ -450,14 +612,10 @@ class _FoodmateHomeState extends State<FoodmateHome> {
     );
   }
 
-  // INCREASE QUANTITY
   void increaseQuantity(CartItem item) {
-    setState(() {
-      item.quantity++;
-    });
+    setState(() => item.quantity++);
   }
 
-  // DECREASE QUANTITY
   void decreaseQuantity(CartItem item) {
     setState(() {
       if (item.quantity > 1) {
@@ -468,14 +626,14 @@ class _FoodmateHomeState extends State<FoodmateHome> {
     });
   }
 
-  // REMOVE ITEM
   void removeItem(CartItem item) {
-    setState(() {
-      cartItems.remove(item);
-    });
+    setState(() => cartItems.remove(item));
   }
 
-  // OPEN CART SCREEN
+  int get totalCartQuantity {
+    return cartItems.fold(0, (sum, item) => sum + item.quantity);
+  }
+
   void openCart() {
     Navigator.push(
       context,
@@ -488,17 +646,8 @@ class _FoodmateHomeState extends State<FoodmateHome> {
         ),
       ),
     ).then((_) {
-      if (mounted) {
-        setState(() {});
-      }
+      if (mounted) setState(() {});
     });
-  }
-
-  int get totalCartQuantity {
-    return cartItems.fold(
-      0,
-          (sum, item) => sum + item.quantity,
-    );
   }
 
   @override
@@ -513,7 +662,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
-          // MY ORDERS BUTTON
           IconButton(
             tooltip: 'My Orders',
             icon: const Icon(Icons.receipt_long),
@@ -526,8 +674,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
               );
             },
           ),
-
-          // SHOPPING CART BUTTON
           Stack(
             children: [
               IconButton(
@@ -558,8 +704,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
             ],
           ),
           const SizedBox(width: 5),
-
-          // LOGOUT BUTTON
           IconButton(
             tooltip: 'Logout',
             icon: const Icon(Icons.logout),
@@ -567,7 +711,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
           ),
         ],
       ),
-
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -586,7 +729,6 @@ class _FoodmateHomeState extends State<FoodmateHome> {
               style: TextStyle(fontSize: 16),
             ),
             const SizedBox(height: 25),
-
             TextField(
               decoration: InputDecoration(
                 hintText: 'Search your favourite food...',
@@ -599,9 +741,7 @@ class _FoodmateHomeState extends State<FoodmateHome> {
                 ),
               ),
             ),
-
             const SizedBox(height: 25),
-
             const Text(
               'Food Categories',
               style: TextStyle(
@@ -609,9 +749,7 @@ class _FoodmateHomeState extends State<FoodmateHome> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-
             const SizedBox(height: 15),
-
             const Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -633,9 +771,7 @@ class _FoodmateHomeState extends State<FoodmateHome> {
                 ),
               ],
             ),
-
             const SizedBox(height: 30),
-
             const Text(
               'Popular Foods 🍔',
               style: TextStyle(
@@ -643,33 +779,16 @@ class _FoodmateHomeState extends State<FoodmateHome> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-
             const SizedBox(height: 15),
-
-            foodCard(
-              'Chicken Burger',
-              850,
-              Icons.lunch_dining,
-            ),
-
-            foodCard(
-              'Cheese Pizza',
-              1500,
-              Icons.local_pizza,
-            ),
-
-            foodCard(
-              'Fresh Juice',
-              450,
-              Icons.local_drink,
-            ),
+            foodCard('Chicken Burger', 850, Icons.lunch_dining),
+            foodCard('Cheese Pizza', 1500, Icons.local_pizza),
+            foodCard('Fresh Juice', 450, Icons.local_drink),
           ],
         ),
       ),
     );
   }
 
-  // FOOD CARD
   Widget foodCard(String name, double price, IconData icon) {
     return Card(
       color: Colors.white,
@@ -677,20 +796,13 @@ class _FoodmateHomeState extends State<FoodmateHome> {
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: Colors.orange.shade100,
-          child: Icon(
-            icon,
-            color: Colors.deepOrange,
-          ),
+          child: Icon(icon, color: Colors.deepOrange),
         ),
         title: Text(
           name,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        subtitle: Text(
-          'LKR ${price.toStringAsFixed(0)}',
-        ),
+        subtitle: Text('LKR ${price.toStringAsFixed(0)}'),
         trailing: IconButton(
           icon: const Icon(
             Icons.add_circle,
@@ -737,7 +849,6 @@ class CartScreen extends StatelessWidget {
         backgroundColor: Colors.deepOrange,
         foregroundColor: Colors.white,
       ),
-
       body: cartItems.isEmpty
           ? const Center(
         child: Column(
@@ -787,7 +898,6 @@ class CartScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 12),
-
                             Expanded(
                               child: Column(
                                 crossAxisAlignment:
@@ -815,7 +925,6 @@ class CartScreen extends StatelessWidget {
                                 ],
                               ),
                             ),
-
                             IconButton(
                               tooltip: 'Remove item',
                               onPressed: () => onRemove(item),
@@ -826,9 +935,7 @@ class CartScreen extends StatelessWidget {
                             ),
                           ],
                         ),
-
                         const Divider(),
-
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
@@ -839,7 +946,6 @@ class CartScreen extends StatelessWidget {
                                 color: Colors.deepOrange,
                               ),
                             ),
-
                             Text(
                               '${item.quantity}',
                               style: const TextStyle(
@@ -847,7 +953,6 @@ class CartScreen extends StatelessWidget {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-
                             IconButton(
                               onPressed: () => onIncrease(item),
                               icon: const Icon(
@@ -864,7 +969,6 @@ class CartScreen extends StatelessWidget {
               },
             ),
           ),
-
           Container(
             padding: const EdgeInsets.all(20),
             decoration: const BoxDecoration(
@@ -897,9 +1001,7 @@ class CartScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 15),
-
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
@@ -963,16 +1065,10 @@ class FoodCategory extends StatelessWidget {
         CircleAvatar(
           radius: 27,
           backgroundColor: Colors.orange.shade100,
-          child: Icon(
-            icon,
-            color: Colors.deepOrange,
-          ),
+          child: Icon(icon, color: Colors.deepOrange),
         ),
         const SizedBox(height: 7),
-        Text(
-          name,
-          style: const TextStyle(fontSize: 11),
-        ),
+        Text(name, style: const TextStyle(fontSize: 11)),
       ],
     );
   }
