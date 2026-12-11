@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,12 +10,17 @@ import 'checkout_screen.dart';
 import 'my_orders_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'rider_dashboard_screen.dart';
+import 'notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  await NotificationService.initialize();
+
   runApp(const FoodmateApp());
 }
 
@@ -584,6 +590,7 @@ class _FoodmateHomeState extends State<FoodmateHome> {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
       if (!context.mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Unable to logout. Please try again.'),

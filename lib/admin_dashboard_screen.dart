@@ -52,8 +52,33 @@ class _AdminDashboardScreenState
     });
   }
 
+  Future<void> assignRider(
+      String orderId,
+      String riderId,
+      String riderName,
+      ) async {
+    await FirebaseFirestore.instance
+        .collection('orders')
+        .doc(orderId)
+        .update({
+      'riderId': riderId,
+      'riderName': riderName,
+    });
+  }
+
   Future<void> logout() async {
     await FirebaseAuth.instance.signOut();
+  }
+
+  void showMessage(String message, {bool success = true}) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: success ? Colors.green : Colors.red,
+      ),
+    );
   }
 
   @override
@@ -112,6 +137,158 @@ class _AdminDashboardScreenState
           ),
         ],
       ),
+    );
+  }
+
+  Widget buildRiderAssignment(
+      QueryDocumentSnapshot<Map<String, dynamic>> document,
+      ) {
+    final data = document.data();
+
+    final assignedRiderId =
+    data['riderId']?.toString();
+
+    return StreamBuilder<
+        QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('riders')
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Text(
+            'Unable to load riders.',
+            style: TextStyle(color: Colors.red),
+          );
+        }
+
+        if (snapshot.connectionState ==
+            ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(8),
+            child: LinearProgressIndicator(),
+          );
+        }
+
+        final riders = snapshot.data?.docs.where((rider) {
+          return rider.data()['role'] == 'rider';
+        }).toList() ??
+            [];
+
+        final availableRiderIds =
+        riders.map((rider) => rider.id).toSet();
+
+        final selectedRiderId =
+        availableRiderIds.contains(assignedRiderId)
+            ? assignedRiderId
+            : null;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Assign Delivery Rider',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            if (riders.isEmpty)
+              const Text(
+                'No riders found. Check the riders collection.',
+                style: TextStyle(color: Colors.red),
+              )
+            else
+              DropdownButtonFormField<String>(
+                value: selectedRiderId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  hintText: 'Select a rider',
+                  prefixIcon: Icon(Icons.delivery_dining),
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+                items: riders.map((rider) {
+                  final riderData = rider.data();
+
+                  final riderName =
+                      riderData['name']?.toString() ??
+                          riderData['displayName']?.toString() ??
+                          riderData['fullName']?.toString() ??
+                          riderData['email']?.toString() ??
+                          rider.id;
+
+                  return DropdownMenuItem<String>(
+                    value: rider.id,
+                    child: Text(
+                      riderName,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                }).toList(),
+                onChanged: (newRiderId) async {
+                  if (newRiderId == null) return;
+
+                  final selectedRider = riders.firstWhere(
+                        (rider) => rider.id == newRiderId,
+                  );
+
+                  final riderData = selectedRider.data();
+
+                  final riderName =
+                      riderData['name']?.toString() ??
+                          riderData['displayName']?.toString() ??
+                          riderData['fullName']?.toString() ??
+                          riderData['email']?.toString() ??
+                          selectedRider.id;
+
+                  try {
+                    await assignRider(
+                      document.id,
+                      selectedRider.id,
+                      riderName,
+                    );
+
+                    showMessage(
+                      'Rider $riderName assigned successfully!',
+                    );
+                  } catch (e) {
+                    showMessage(
+                      'Rider assignment failed: $e',
+                      success: false,
+                    );
+                  }
+                },
+              ),
+
+            const SizedBox(height: 8),
+
+            Row(
+              children: [
+                const Icon(
+                  Icons.person_pin_circle,
+                  color: Colors.deepOrange,
+                  size: 20,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    selectedRiderId == null
+                        ? 'Current Rider: Not assigned'
+                        : 'Current Rider: ${data['riderName'] ?? selectedRiderId}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -234,7 +411,11 @@ class _AdminDashboardScreenState
               ),
             ),
 
-            const SizedBox(height: 15),
+            const SizedBox(height: 18),
+
+            buildRiderAssignment(document),
+
+            const Divider(height: 25),
 
             const Text(
               'Update Order Status',
@@ -275,24 +456,13 @@ class _AdminDashboardScreenState
                     newStatus,
                   );
 
-                  if (!mounted) return;
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Order updated to $newStatus',
-                      ),
-                      backgroundColor: Colors.green,
-                    ),
+                  showMessage(
+                    'Order updated to $newStatus',
                   );
                 } catch (e) {
-                  if (!mounted) return;
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Update failed: $e'),
-                      backgroundColor: Colors.red,
-                    ),
+                  showMessage(
+                    'Update failed: $e',
+                    success: false,
                   );
                 }
               },
@@ -325,14 +495,12 @@ class _AdminDashboardScreenState
           ),
         ],
       ),
-
       body: StreamBuilder<
           QuerySnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance
             .collection('orders')
             .orderBy('createdAt', descending: true)
             .snapshots(),
-
         builder: (context, snapshot) {
           if (snapshot.connectionState ==
               ConnectionState.waiting) {
@@ -399,7 +567,6 @@ class _AdminDashboardScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Dashboard overview
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(18),
@@ -415,14 +582,11 @@ class _AdminDashboardScreenState
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-
                       const SizedBox(height: 8),
-
                       const Text(
                         'Order Management Overview',
                         style: TextStyle(fontSize: 14),
                       ),
-
                       const SizedBox(height: 15),
 
                       GridView.count(
@@ -482,7 +646,6 @@ class _AdminDashboardScreenState
                   ),
                 ),
 
-                // Search and filter section
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     12, 15, 12, 5,
@@ -520,7 +683,8 @@ class _AdminDashboardScreenState
                       Row(
                         children: [
                           Expanded(
-                            child: DropdownButtonFormField<String>(
+                            child:
+                            DropdownButtonFormField<String>(
                               value: selectedStatus,
                               isExpanded: true,
                               decoration: const InputDecoration(
@@ -577,7 +741,6 @@ class _AdminDashboardScreenState
                   ),
                 ),
 
-                // Customer orders
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     12, 10, 12, 25,
