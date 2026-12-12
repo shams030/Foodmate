@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -19,9 +18,12 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  await NotificationService.initialize();
-
   runApp(const FoodmateApp());
+
+  // Initialize notifications after the app starts.
+  NotificationService.initialize().catchError((error) {
+    debugPrint('Notification initialization error: $error');
+  });
 }
 
 class FoodmateApp extends StatelessWidget {

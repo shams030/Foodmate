@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'customer_live_map_screen.dart';
+
 class MyOrdersScreen extends StatelessWidget {
   const MyOrdersScreen({super.key});
 
@@ -60,7 +62,8 @@ class MyOrdersScreen extends StatelessWidget {
             );
           }
 
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState ==
+              ConnectionState.waiting) {
             return const Center(
               child: CircularProgressIndicator(
                 color: primaryColor,
@@ -111,6 +114,9 @@ class MyOrdersScreen extends StatelessWidget {
               final status =
                   order['orderStatus']?.toString() ?? 'Placed';
 
+              final riderId =
+                  order['riderId']?.toString() ?? '';
+
               return Card(
                 margin: const EdgeInsets.only(bottom: 16),
                 elevation: 2,
@@ -138,7 +144,8 @@ class MyOrdersScreen extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: Colors.orange.shade100,
-                              borderRadius: BorderRadius.circular(20),
+                              borderRadius:
+                              BorderRadius.circular(20),
                             ),
                             child: Text(
                               status,
@@ -176,7 +183,6 @@ class MyOrdersScreen extends StatelessWidget {
 
                       const Divider(height: 24),
 
-                      // ORDER TRACKING
                       const Text(
                         'Order Tracking',
                         style: TextStyle(
@@ -188,6 +194,48 @@ class MyOrdersScreen extends StatelessWidget {
                       const SizedBox(height: 16),
 
                       _buildOrderProgress(status),
+
+                      if (status == 'Out for Delivery' &&
+                          riderId.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      CustomerLiveMapScreen(
+                                        riderId: riderId,
+                                      ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.location_on),
+                            label: const Text('Track Rider Live'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: primaryColor,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      if (status == 'Out for Delivery' &&
+                          riderId.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Rider has not been assigned yet.',
+                          style: TextStyle(
+                            color: Colors.orange,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
 
                       const Divider(height: 24),
 

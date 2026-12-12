@@ -3,15 +3,95 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-class RiderDashboardScreen extends StatelessWidget {
+import 'rider_location_service.dart';
+
+class RiderDashboardScreen extends StatefulWidget {
   const RiderDashboardScreen({super.key});
+
+  @override
+  State<RiderDashboardScreen> createState() =>
+      _RiderDashboardScreenState();
+}
+
+class _RiderDashboardScreenState
+    extends State<RiderDashboardScreen> {
+
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      resumeGpsTracking();
+    });
+  }
+
+  // Automatically resume GPS tracking when Rider Dashboard opens.
+  Future<void> resumeGpsTracking() async {
+    final rider = FirebaseAuth.instance.currentUser;
+
+    if (rider == null) return;
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('orders')
+          .where('riderId', isEqualTo: rider.uid)
+          .get();
+
+      for (final doc in snapshot.docs) {
+        final order = doc.data();
+        final status = order['orderStatus'] ?? 'Placed';
+
+        if (status == 'Out for Delivery') {
+          await RiderLocationService.startTracking(
+            riderId: rider.uid,
+            orderId: doc.id,
+          );
+
+          if (!mounted) return;
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('GPS tracking resumed successfully!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+
+          // One active delivery per rider.
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint('Unable to resume GPS tracking: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('GPS tracking error: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
 
   Future<void> updateOrderStatus(
       BuildContext context,
       String orderId,
       String status,
       ) async {
+    final rider = FirebaseAuth.instance.currentUser;
+
+    if (rider == null) return;
+
     try {
+      // Start GPS tracking when delivery begins.
+      if (status == 'Out for Delivery') {
+        await RiderLocationService.startTracking(
+          riderId: rider.uid,
+          orderId: orderId,
+        );
+      }
+
       await FirebaseFirestore.instance
           .collection('orders')
           .doc(orderId)
@@ -19,20 +99,45 @@ class RiderDashboardScreen extends StatelessWidget {
         'orderStatus': status,
       });
 
+      // Stop GPS tracking when delivery is completed.
+      if (status == 'Delivered') {
+        await RiderLocationService.stopTracking();
+
+        await FirebaseFirestore.instance
+            .collection('riderLocations')
+            .doc(rider.uid)
+            .set({
+          'riderId': rider.uid,
+          'orderId': orderId,
+          'trackingActive': false,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+
       if (!context.mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Order status updated to $status'),
+          content: Text(
+            status == 'Out for Delivery'
+                ? 'GPS tracking started!'
+                : status == 'Delivered'
+                ? 'Delivery completed. GPS tracking stopped.'
+                : 'Order status updated to $status',
+          ),
           backgroundColor: Colors.green,
         ),
       );
     } catch (e) {
+      if (status == 'Out for Delivery') {
+        await RiderLocationService.stopTracking();
+      }
+
       if (!context.mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Unable to update status: $e'),
+          content: Text('Unable to update order: $e'),
           backgroundColor: Colors.red,
         ),
       );
@@ -61,12 +166,12 @@ class RiderDashboardScreen extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () async {
+              await RiderLocationService.stopTracking();
               await FirebaseAuth.instance.signOut();
             },
           ),
         ],
       ),
-
       body: Column(
         children: [
           Container(
@@ -96,7 +201,6 @@ class RiderDashboardScreen extends StatelessWidget {
               ],
             ),
           ),
-
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Align(
@@ -110,16 +214,13 @@ class RiderDashboardScreen extends StatelessWidget {
               ),
             ),
           ),
-
           const SizedBox(height: 10),
-
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance
                   .collection('orders')
                   .where('riderId', isEqualTo: rider.uid)
                   .snapshots(),
-
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return const Center(
@@ -145,7 +246,6 @@ class RiderDashboardScreen extends StatelessWidget {
                 return ListView.builder(
                   padding: const EdgeInsets.all(16),
                   itemCount: orders.length,
-
                   itemBuilder: (context, index) {
                     final order = orders[index].data()
                     as Map<String, dynamic>;
@@ -202,14 +302,11 @@ class RiderDashboardScreen extends StatelessWidget {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
-
                       child: Padding(
                         padding: const EdgeInsets.all(16),
-
                         child: Column(
                           crossAxisAlignment:
                           CrossAxisAlignment.start,
-
                           children: [
                             Text(
                               'Order: $orderId',
@@ -218,9 +315,7 @@ class RiderDashboardScreen extends StatelessWidget {
                                 fontSize: 16,
                               ),
                             ),
-
                             const Divider(height: 24),
-
                             const Text(
                               'Customer Details',
                               style: TextStyle(
@@ -229,41 +324,33 @@ class RiderDashboardScreen extends StatelessWidget {
                                 color: Colors.deepOrange,
                               ),
                             ),
-
                             const SizedBox(height: 10),
-
                             _detailRow(
                               Icons.person,
                               'Customer',
                               customerName.toString(),
                             ),
-
                             _detailRow(
                               Icons.phone,
                               'Phone',
                               phone.toString(),
                             ),
-
                             _detailRow(
                               Icons.location_on,
                               'Address',
                               address.toString(),
                             ),
-
                             _detailRow(
                               Icons.calendar_today,
                               'Delivery Date',
                               deliveryDate.toString(),
                             ),
-
                             _detailRow(
                               Icons.access_time,
                               'Time Slot',
                               deliveryTime.toString(),
                             ),
-
                             const Divider(height: 24),
-
                             const Text(
                               'Ordered Items',
                               style: TextStyle(
@@ -272,14 +359,11 @@ class RiderDashboardScreen extends StatelessWidget {
                                 color: Colors.deepOrange,
                               ),
                             ),
-
                             const SizedBox(height: 8),
-
                             if (items.isEmpty)
                               const Text(
                                 'No item details available.',
                               ),
-
                             ...items.map((item) {
                               if (item is! Map) {
                                 return const SizedBox.shrink();
@@ -301,18 +385,15 @@ class RiderDashboardScreen extends StatelessWidget {
                                 const EdgeInsets.symmetric(
                                   vertical: 5,
                                 ),
-
                                 child: Row(
                                   mainAxisAlignment:
                                   MainAxisAlignment.spaceBetween,
-
                                   children: [
                                     Expanded(
                                       child: Text(
                                         '$name x $quantity',
                                       ),
                                     ),
-
                                     Text(
                                       'LKR $price',
                                       style: const TextStyle(
@@ -323,13 +404,10 @@ class RiderDashboardScreen extends StatelessWidget {
                                 ),
                               );
                             }),
-
                             const Divider(height: 24),
-
                             Row(
                               mainAxisAlignment:
                               MainAxisAlignment.spaceBetween,
-
                               children: [
                                 const Text(
                                   'Total Amount',
@@ -338,7 +416,6 @@ class RiderDashboardScreen extends StatelessWidget {
                                     fontSize: 16,
                                   ),
                                 ),
-
                                 Text(
                                   'LKR $total',
                                   style: const TextStyle(
@@ -349,9 +426,7 @@ class RiderDashboardScreen extends StatelessWidget {
                                 ),
                               ],
                             ),
-
                             const SizedBox(height: 16),
-
                             Container(
                               width: double.infinity,
                               padding: const EdgeInsets.all(12),
@@ -360,7 +435,6 @@ class RiderDashboardScreen extends StatelessWidget {
                                 borderRadius:
                                 BorderRadius.circular(10),
                               ),
-
                               child: Text(
                                 'Order Status: $status',
                                 style: const TextStyle(
@@ -369,13 +443,29 @@ class RiderDashboardScreen extends StatelessWidget {
                                 ),
                               ),
                             ),
-
+                            if (status == 'Out for Delivery') ...[
+                              const SizedBox(height: 10),
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.gps_fixed,
+                                    color: Colors.green,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'GPS tracking active',
+                                    style: TextStyle(
+                                      color: Colors.green,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             if (nextStatus != null) ...[
                               const SizedBox(height: 12),
-
                               SizedBox(
                                 width: double.infinity,
-
                                 child: ElevatedButton.icon(
                                   onPressed: () {
                                     updateOrderStatus(
@@ -384,17 +474,14 @@ class RiderDashboardScreen extends StatelessWidget {
                                       nextStatus,
                                     );
                                   },
-
                                   icon: const Icon(
                                     Icons.local_shipping,
                                   ),
-
                                   label: Text(
                                     nextStatus == 'Delivered'
                                         ? 'Confirm Delivery'
                                         : 'Update to $nextStatus',
                                   ),
-
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor:
                                     Colors.deepOrange,
@@ -408,7 +495,6 @@ class RiderDashboardScreen extends StatelessWidget {
                               ),
                             ] else if (status == 'Delivered') ...[
                               const SizedBox(height: 12),
-
                               const Center(
                                 child: Text(
                                   'Delivery Completed!',
@@ -420,7 +506,6 @@ class RiderDashboardScreen extends StatelessWidget {
                               ),
                             ] else if (status == 'Cancelled') ...[
                               const SizedBox(height: 12),
-
                               const Center(
                                 child: Text(
                                   'This order has been cancelled.',
@@ -452,7 +537,6 @@ class RiderDashboardScreen extends StatelessWidget {
       ) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 9),
-
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -461,9 +545,7 @@ class RiderDashboardScreen extends StatelessWidget {
             size: 19,
             color: Colors.deepOrange,
           ),
-
           const SizedBox(width: 9),
-
           Expanded(
             child: Text(
               '$label: $value',
